@@ -1,0 +1,55 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' blob: 'wasm-unsafe-eval' 'sha256-4/hHAeoK+bl34jmKA3xUP3+mvulu98BJ1gacAlTEC0w='; worker-src 'self' blob:; connect-src 'self' blob:; img-src 'self' data: blob:; media-src blob:; style-src 'unsafe-inline'; font-src data:; base-uri 'none'; form-action 'none'">
+<meta name="robots" content="noindex, nofollow, noarchive">
+<meta name="referrer" content="no-referrer">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#2a1810">
+<title>…</title>
+<link rel="apple-touch-icon" href="icon.png">
+<style>html{background:#14110f;color:#e6ecf0}body{margin:0}#wait{min-height:100vh;min-height:100dvh;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;padding:0 30px;box-sizing:border-box;text-align:center;font:17px/1.45 -apple-system,"Helvetica Neue",Arial,sans-serif}#wait div{width:min(260px,70vw);height:8px;border-radius:4px;background:#0b0c0d;overflow:hidden}#wait i{display:block;width:0;height:100%;background:#ffb547}#wait button{font:inherit;color:inherit;background:#34373a;border:0;border-radius:5px;padding:12px 24px}[hidden]{display:none!important}</style>
+</head>
+<body>
+<div id="wait"><p id="say" role="status">…</p><div id="bar"><i id="done"></i></div><button id="again" type="button" hidden></button></div>
+<script type="module">// Opens the locked files with the key that stands behind the # of the link. The key is never sent to any server.
+const nl = (navigator.language || "").toLowerCase().startsWith("nl"), $ = (id) => document.getElementById(id), STORE = "files-1";
+const T = nl ? { get: (a, b) => `Laden: ${a} van ${b} MB. Alleen de eerste keer.`, open: "Openen …", link: "Deze link is niet volledig. Open precies de link uit de mail.", net: "Het laden is gestopt. Is er internet?", old: "Deze iPhone is te oud voor deze pagina. Werk iOS bij of open de link op een andere iPhone.", again: "Opnieuw" }
+  : { get: (a, b) => `Loading: ${a} of ${b} MB. Only the first time.`, open: "Opening …", link: "This link is not complete. Open exactly the link from the mail.", net: "Loading stopped. Is there internet?", old: "This iPhone is too old for this page. Update iOS or open the link on another iPhone.", again: "Try again" };
+const tell = (s, again) => { $("say").textContent = s; $("bar").hidden = !!again; $("again").hidden = !again; $("again").textContent = T.again; };
+$("again").onclick = () => location.reload(); addEventListener("hashchange", () => location.reload());
+
+const WAIT = document.getElementById("wait"); let key, store = null, had = 0, all = 0;
+const shown = () => { $("done").style.width = `${Math.min(100, 100 * had / (all || 1))}%`; if (all) tell(T.get((had / 1e6).toFixed(0), (all / 1e6).toFixed(0))); };
+async function bytes(name, count) {
+  const kept = store && await store.match(name); if (kept) { const b = new Uint8Array(await kept.arrayBuffer()); if (count) { had += b.length; shown(); } return b; }
+  const r = await fetch(name, { cache: count ? "default" : "no-cache" }); if (!r.ok) throw new Error(`net ${r.status}`);
+  const parts = [], from = r.body.getReader(); let n = 0; for (;;) { const { done, value } = await from.read(); if (done) break; parts.push(value); n += value.length; if (count) { had += value.length; shown(); } }
+  const b = new Uint8Array(n); let at = 0; for (const p of parts) { b.set(p, at); at += p.length; }
+  if (count && store) try { await store.put(name, new Response(b)); } catch { /* no room: it is loaded again next time */ } return b;
+}
+async function unlock(b) {                                                       // 12 bytes that differ per file, then the locked content; its first byte tells whether it is packed
+  const d = new Uint8Array(await crypto.subtle.decrypt({ name: "AES-GCM", iv: b.subarray(0, 12) }, key, b.subarray(12)));
+  return d[0] ? new Response(new Blob([d.subarray(1)]).stream().pipeThrough(new DecompressionStream("gzip"))).arrayBuffer() : d.slice(1).buffer;
+}
+try {
+  let word = location.hash.slice(1).split("&")[0]; try { word ||= localStorage.getItem("key") || ""; } catch { /* private window */ }       // opened before on this phone: also without the end of the link
+  const raw = Uint8Array.from(atob(word.replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0)); if (raw.length !== 32) throw new Error("link");
+  if (!window.DecompressionStream || !window.crypto?.subtle || !window.Worker) throw new Error("old");
+  key = await crypto.subtle.importKey("raw", raw, "AES-GCM", false, ["decrypt"]); try { store = await caches.open(STORE); } catch { /* private window */ }
+  if (navigator.serviceWorker) navigator.serviceWorker.register("sw.js").catch(() => {});
+  let list; try { list = JSON.parse(new TextDecoder().decode(await unlock(await bytes("list.bin", false)))); } catch (e) { throw /^net|fetch|load/i.test(e.message) ? e : new Error("link"); }
+  try { localStorage.setItem("key", word); } catch { /* private window */ }
+  const names = Object.keys(list); all = names.reduce((n, k) => n + list[k][1], 0); shown();
+  const got = {}, todo = [...names]; await Promise.all([1, 2, 3].map(async () => { while (todo.length) { const k = todo.shift(); let b; try { b = await unlock(await bytes(list[k][0], true)); } catch (e) { if (!store || !await store.delete(list[k][0])) throw e; b = await unlock(await bytes(list[k][0], true)); }        // the kept copy is damaged: load it again
+    got[k] = new Blob([b], { type: list[k][2] }); } }));
+  tell(T.open); if (store) for (const r of await store.keys()) if (!names.some((k) => r.url.endsWith(list[k][0]))) store.delete(r);
+  const urls = {}, url = async (n) => (urls[n] ||= URL.createObjectURL(got[n])), page = JSON.parse(await got.page.text());
+  document.title = page.title; const css = document.createElement("style"); css.textContent = page.css; document.head.append(css); document.body.innerHTML = page.body;
+  const { start } = await import(await url("app.js")); window.app = await start({ url, net: url, buffer: (n) => got[n].arrayBuffer() });
+} catch (e) { console.warn(e); if (!$("say")) document.body.replaceChildren(WAIT); tell(/link|atob|decode|character|encoded/i.test(`${e.name} ${e.message}`) ? T.link : e.message === "old" ? T.old : T.net + (/net|fetch|load/i.test(e.message) ? "" : ` (${e.message})`), true); }
+</script>
+</body>
+</html>
