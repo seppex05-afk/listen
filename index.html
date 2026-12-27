@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' blob: 'wasm-unsafe-eval' 'sha256-yELwJsE4v3zFfuGnauqv1oHYrRNzRkobXJJr+3dCcNs='; worker-src 'self' blob:; connect-src 'self' blob:; img-src 'self' data: blob:; media-src blob:; style-src 'unsafe-inline'; font-src data:; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' blob: 'wasm-unsafe-eval' 'sha256-le4QISeYcetb4YUqdDaGgbm+0wkpsWKOtlFbNWnbi3o='; worker-src 'self' blob:; connect-src 'self' blob:; img-src 'self' data: blob:; media-src blob:; style-src 'unsafe-inline'; font-src data:; base-uri 'none'; form-action 'none'">
 <meta name="robots" content="noindex, nofollow, noarchive">
 <meta name="referrer" content="no-referrer">
 <meta name="color-scheme" content="light dark">
@@ -42,16 +42,18 @@ try {
   if (navigator.serviceWorker) navigator.serviceWorker.register("sw.js").catch(() => {});
   let list; try { list = JSON.parse(new TextDecoder().decode(await unlock(await bytes("list.bin", false)))); } catch (e) { throw /^net|fetch|load/i.test(e.message) ? e : new Error("link"); }
   try { localStorage.setItem("key", word); } catch { /* private window */ }
-  let light = ""; try {                                          // the phone closed the page during the work: from now on the light network, which needs less memory
-    light = localStorage.getItem("a.light") || ""; if (localStorage.getItem("a.busy")) localStorage.setItem("a.light", light = light ? "2" : "1");
+  let light = "", back = ""; try {                               // the phone closed the page during its work: one step lighter each time (the light network, then without the graphics chip)
+    light = localStorage.getItem("a.light") || ""; const at = Number(localStorage.getItem("a.busy")); localStorage.setItem("a.busy", "");
+    if (at && Date.now() - at < 60000) localStorage.setItem("a.light", light = back = !light ? "1" : light > "1" || !navigator.gpu ? "3" : "2");
   } catch { /* private window */ }
-  const names = Object.keys(list).filter((k) => (light ? !/^\w+\.bin$/.test(k) : !k.startsWith("light/"))); all = names.reduce((n, k) => n + list[k][1], 0); shown();
+  const lite = !!light, names = Object.keys(list).filter((k) => (lite ? !/^\w+\.bin$/.test(k) : !k.startsWith("light/")));
+  all = names.reduce((n, k) => n + list[k][1], 0); shown();
   const got = {}, todo = [...names]; await Promise.all([1, 2, 3].map(async () => { while (todo.length) { const k = todo.shift(); let b; try { b = await unlock(await bytes(list[k][0], true)); } catch (e) { if (!store || !await store.delete(list[k][0])) throw e; b = await unlock(await bytes(list[k][0], true)); }        // the kept copy is damaged: load it again
     got[k] = new Blob([b], { type: list[k][2] }); } }));
   tell(T.open); if (store) for (const r of await store.keys()) if (!names.some((k) => r.url.endsWith(list[k][0]))) store.delete(r);
   const urls = {}, url = async (n) => (urls[n] ||= URL.createObjectURL(got[n])), page = JSON.parse(await got.page.text());
   document.title = page.title; const css = document.createElement("style"); css.textContent = page.css; document.head.append(css); document.body.innerHTML = page.body;
-  const { start } = await import(await url("app.js")); window.app = await start({ url, net: (n) => url(light ? `light/${n}` : n), buffer: (n) => got[n].arrayBuffer() });
+  const { start } = await import(await url("app.js")); window.app = await start({ url, lite, back, net: (n) => url(lite ? `light/${n}` : n), buffer: (n) => got[n].arrayBuffer() });
 } catch (e) { console.warn(e); if (!$("say")) document.body.replaceChildren(WAIT); tell(/link|atob|decode|character|encoded/i.test(`${e.name} ${e.message}`) ? T.link : e.message === "old" ? T.old : T.net + (/net|fetch|load/i.test(e.message) ? "" : ` (${e.message})`), true); }
 </script>
 </body>
